@@ -26,19 +26,26 @@ class PlumeShortcuts extends Shortcuts {
     }
   }
 
-  static const Map<ShortcutActivator, Intent> _defaultShortcuts =
-      <ShortcutActivator, Intent>{
-        SingleActivator(LogicalKeyboardKey.keyB, control: true):
-            ToggleBoldStyleIntent(),
-        SingleActivator(LogicalKeyboardKey.keyI, control: true):
-            ToggleItalicStyleIntent(),
-        SingleActivator(LogicalKeyboardKey.keyU, control: true):
-            ToggleUnderlineStyleIntent(),
-        SingleActivator(LogicalKeyboardKey.tab, control: false):
-            AddIndentationIntent(),
-        SingleActivator(LogicalKeyboardKey.tab, shift: true):
-            RemoveIndentationIntent(),
-      };
+  static const Map<ShortcutActivator, Intent>
+  _defaultShortcuts = <ShortcutActivator, Intent>{
+    SingleActivator(LogicalKeyboardKey.keyB, control: true):
+        ToggleBoldStyleIntent(),
+    SingleActivator(LogicalKeyboardKey.keyI, control: true):
+        ToggleItalicStyleIntent(),
+    SingleActivator(LogicalKeyboardKey.keyU, control: true):
+        ToggleUnderlineStyleIntent(),
+    // On the web, Flutter leaves these two to the browser, which only changes
+    // the hidden input element and not the document.
+    SingleActivator(LogicalKeyboardKey.keyZ, control: true): UndoTextIntent(
+      SelectionChangedCause.keyboard,
+    ),
+    SingleActivator(LogicalKeyboardKey.keyZ, control: true, shift: true):
+        RedoTextIntent(SelectionChangedCause.keyboard),
+    SingleActivator(LogicalKeyboardKey.tab, control: false):
+        AddIndentationIntent(),
+    SingleActivator(LogicalKeyboardKey.tab, shift: true):
+        RemoveIndentationIntent(),
+  };
 
   static const Map<ShortcutActivator, Intent> _macShortcuts =
       <ShortcutActivator, Intent>{
