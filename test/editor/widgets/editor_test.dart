@@ -359,6 +359,191 @@ void main() {
       expect(toolbarTop.dy, greaterThan(90));
     });
 
+    testWidgets('deletes text in the frame that moves the keyboard', (
+      tester,
+    ) async {
+      final controller = PlumeController(
+        document: Document.fromDelta(
+          Delta()..insert('one\ntwo\nthree\nfour five six\n'),
+        ),
+      );
+      final focusNode = FocusNode();
+      addTearDown(controller.dispose);
+      addTearDown(focusNode.dispose);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: PlumeEditor(controller: controller, focusNode: focusNode),
+          ),
+        ),
+      );
+      await tester.tapAt(
+        tester.getTopLeft(find.byType(PlumeEditor)) + const Offset(20, 45),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      controller.updateSelection(
+        const TextSelection(baseOffset: 14, extentOffset: 27),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      controller.replaceText(
+        14,
+        13,
+        '',
+        selection: const TextSelection.collapsed(offset: 14),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    group('Selection overlay while the render tree is stale', () {
+      late PlumeController controller;
+      late ScrollController scrollController;
+
+      Future<void> pumpEditorWithToolbar(
+        WidgetTester tester, {
+        VoidCallback? earlyListener,
+      }) async {
+        final delta = Delta();
+        for (int i = 0; i < 60; i++) {
+          delta
+            ..insert('Test')
+            ..insert('\n', {'block': 'ul'});
+        }
+        scrollController = ScrollController();
+        controller = PlumeController(document: Document.fromDelta(delta));
+        if (earlyListener != null) controller.addListener(earlyListener);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Column(
+                children: [
+                  const SizedBox(height: 150),
+                  Expanded(
+                    child: PlumeEditor(
+                      controller: controller,
+                      scrollController: scrollController,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        // Double tap a word so that the selection overlay is displayed
+        final word =
+            tester.getTopLeft(find.text('Test', findRichText: true).at(5)) +
+            const Offset(10, 5);
+        await tester.tapAt(word);
+        await tester.tapAt(word);
+        await tester.pumpAndSettle();
+        expect(find.byType(TextSelectionToolbar), findsOneWidget);
+      }
+
+      // Adds a line to the block: its render object only exists next frame.
+      void insertLine() => controller.replaceText(
+        2,
+        0,
+        '\n',
+        selection: const TextSelection(baseOffset: 0, extentOffset: 5),
+      );
+
+      Future<void> settle(WidgetTester tester) async {
+        await tester.pumpAndSettle();
+        // Let the history throttle timer started by the edit fire
+        await tester.pump(const Duration(seconds: 1));
+        expect(tester.takeException(), isNull);
+      }
+
+      double toolbarTop(WidgetTester tester) =>
+          tester.getTopLeft(find.byType(TextButton).first).dy;
+
+      testWidgets('scrolling after an edit does not throw', (tester) async {
+        await pumpEditorWithToolbar(tester);
+        insertLine();
+        scrollController.jumpTo(10);
+        expect(tester.takeException(), isNull);
+        await settle(tester);
+        expect(scrollController.offset, 10);
+      });
+
+      testWidgets('scrolling before an edit does not throw', (tester) async {
+        await pumpEditorWithToolbar(tester);
+        scrollController.jumpTo(10);
+        insertLine();
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        await settle(tester);
+      });
+
+      testWidgets(
+        'scrolling from a controller listener added before the editor '
+        'does not throw',
+        (tester) async {
+          var scrollOnChange = false;
+          await pumpEditorWithToolbar(
+            tester,
+            earlyListener: () {
+              if (scrollOnChange) {
+                scrollOnChange = false;
+                scrollController.jumpTo(10);
+              }
+            },
+          );
+          scrollOnChange = true;
+          insertLine();
+          expect(tester.takeException(), isNull);
+          await settle(tester);
+        },
+      );
+
+      testWidgets('an edit during a scroll animation does not throw', (
+        tester,
+      ) async {
+        await pumpEditorWithToolbar(tester);
+        scrollController.animateTo(
+          200,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.linear,
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        insertLine();
+        for (var i = 0; i < 8; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        expect(tester.takeException(), isNull);
+        await settle(tester);
+      });
+
+      testWidgets('toolbar follows the scroll in the same frame', (
+        tester,
+      ) async {
+        await pumpEditorWithToolbar(tester);
+        final top = toolbarTop(tester);
+        scrollController.jumpTo(20);
+        await tester.pump();
+        expect(toolbarTop(tester), top - 20);
+      });
+
+      testWidgets('toolbar is positioned again when the window is resized', (
+        tester,
+      ) async {
+        addTearDown(tester.view.reset);
+        await pumpEditorWithToolbar(tester);
+        // Wrap a long line above the selection by narrowing the window
+        controller.replaceText(0, 0, 'word ' * 12);
+        await tester.pumpAndSettle();
+        final top = toolbarTop(tester);
+        tester.view.physicalSize = const Size(400, 600) * 3;
+        await tester.pumpAndSettle();
+        expect(toolbarTop(tester), greaterThan(top));
+        await settle(tester);
+      });
+    });
+
     group('PlumeTheme', () {
       testWidgets('allows merging attribute theme data', (tester) async {
         var delta = Delta()
@@ -1877,6 +2062,115 @@ void main() {
           editor.selection,
           const TextSelection.collapsed(offset: text.length),
         );
+      });
+    });
+
+    testWidgets('shows context menu in non-English locales', (tester) async {
+      final controller = PlumeController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('fr'),
+          localizationsDelegates: PlumeLocalizations.localizationsDelegates,
+          supportedLocales: PlumeLocalizations.supportedLocales,
+          home: Scaffold(body: PlumeEditor(controller: controller)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      prepareClipboard();
+      await tester.tapAt(
+        tester.getTopLeft(find.byType(PlumeEditor)) + const Offset(10, 10),
+        buttons: kSecondaryMouseButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('Coller'), findsOneWidget);
+    }, variant: TargetPlatformVariant.desktop());
+
+    group('Text scaling', () {
+      Future<EditorSandBox> pumpScaledEditor(
+        WidgetTester tester,
+        ValueNotifier<TextScaler> textScaler,
+      ) async {
+        final text = [for (var i = 0; i < 30; i++) 'Line $i'].join('\n');
+        final editor = EditorSandBox(
+          tester: tester,
+          document: Document.fromJson([
+            {'insert': '$text\n'},
+          ]),
+          autofocus: true,
+          appBuilder: (context, child) => ValueListenableBuilder(
+            valueListenable: textScaler,
+            builder: (context, value, _) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(textScaler: value),
+              child: child!,
+            ),
+          ),
+        );
+        addTearDown(textScaler.dispose);
+        await editor.pump();
+        return editor;
+      }
+
+      void expectCaretCoversLine(WidgetTester tester) {
+        final state = tester.state<RawEditorState>(find.byType(RawEditor));
+        final caret = state.renderEditor.getLocalRectForCaret(
+          const TextPosition(offset: 0),
+        );
+        final line = find.descendant(
+          of: find.byType(TextLine).first,
+          matching: find.byType(RichText),
+        );
+        expect(caret.height, closeTo(tester.getSize(line).height, 1));
+      }
+
+      testWidgets('caret covers the scaled line', (tester) async {
+        await pumpScaledEditor(
+          tester,
+          ValueNotifier(const TextScaler.linear(2)),
+        );
+        expectCaretCoversLine(tester);
+      });
+
+      testWidgets('caret follows changes of the text scaler', (tester) async {
+        final textScaler = ValueNotifier<TextScaler>(TextScaler.noScaling);
+        await pumpScaledEditor(tester, textScaler);
+        expectCaretCoversLine(tester);
+        textScaler.value = const TextScaler.linear(2);
+        await tester.pumpAndSettle();
+        expectCaretCoversLine(tester);
+      });
+
+      testWidgets('arrow down moves to the next line', (tester) async {
+        final editor = await pumpScaledEditor(
+          tester,
+          ValueNotifier(const TextScaler.linear(2)),
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pumpAndSettle();
+        expect(editor.selection.extentOffset, 'Line 0\n'.length);
+      });
+
+      testWidgets('page down moves the caret', (tester) async {
+        final editor = await pumpScaledEditor(
+          tester,
+          ValueNotifier(const TextScaler.linear(2)),
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
+        await tester.pumpAndSettle();
+        // The caret moves by about a page, not to the end of the document.
+        final lines = find.byType(TextLine);
+        final lineExtent =
+            tester.getTopLeft(lines.at(1)).dy -
+            tester.getTopLeft(lines.at(0)).dy;
+        final pageHeight = tester.getSize(find.byType(RawEditor)).height;
+        final line = editor.document
+            .toPlainText()
+            .substring(0, editor.selection.extentOffset)
+            .split('\n')
+            .length;
+        expect(line, closeTo(pageHeight / lineExtent, 1));
       });
     });
 
