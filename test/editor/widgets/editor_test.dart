@@ -2065,6 +2065,29 @@ void main() {
       });
     });
 
+    testWidgets('shows context menu in non-English locales', (tester) async {
+      final controller = PlumeController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('fr'),
+          localizationsDelegates: PlumeLocalizations.localizationsDelegates,
+          supportedLocales: PlumeLocalizations.supportedLocales,
+          home: Scaffold(body: PlumeEditor(controller: controller)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      prepareClipboard();
+      await tester.tapAt(
+        tester.getTopLeft(find.byType(PlumeEditor)) + const Offset(10, 10),
+        buttons: kSecondaryMouseButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('Coller'), findsOneWidget);
+    }, variant: TargetPlatformVariant.desktop());
+
     group('Spell check', () {
       final spellCheckService = FakeSpellCheckService();
 
